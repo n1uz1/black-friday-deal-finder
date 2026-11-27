@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bargain Beacon — Black Friday Deal Finder</title>
+<meta name="description" content="Thirty real Black Friday and Cyber Monday deals, checked 28 Nov 2026, with an honest verdict on each one.">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+<h1><span class="beacon">◆</span> Bargain Beacon</h1>
+<p>Black Friday &amp; Cyber Monday deals that were actually checked — sale price, usual price, and an honest verdict on whether each one is really a deal.</p>
+</div></header>
+
+<div class="stats" aria-label="Sale summary">
+<span class="stat"><strong>30</strong> deals checked</span>
+<span class="stat"><strong>8</strong> stores</span>
+<span class="stat"><strong>68%</strong> biggest cut</span>
+<span class="stat"><strong>$1,700</strong> biggest saving</span>
+<span class="stat">Checked <strong>28 Nov 2026, 07:30 HKT</strong></span>
+</div>
+
+<div class="controls" id="controls">
+<label>Search <input id="search" type="search" placeholder="Try “AirPods”, “TV”, “laptop”…"></label>
+<label>Category <select id="category"><option>All</option></select></label>
+<label>Store <select id="store"><option>All</option></select></label>
+<label>Discount at least <select id="discount">
+<option value="0">Any discount</option>
+<option value="20">20% off</option>
+<option value="30">30% off</option>
+<option value="40">40% off</option>
+<option value="50">50% off</option>
+</select></label>
+<label>Sort by <select id="sort">
+<option value="discount">Biggest % off</option>
+<option value="saving">Biggest $ saving</option>
+<option value="priceLow">Lowest price</option>
+<option value="priceHigh">Highest price</option>
+<option value="name">Name A–Z</option>
+</select></label>
+</div>
+
+<main>
+<p class="count" id="count">Loading deals…</p>
+<div id="app"></div>
+</main>
+
+<footer><div class="how">
+<strong>How to read a verdict:</strong> ★ Real deal — a big cut or a new low. ● Strong price / Good price — a solid cut, worth it if you need it. ○ Modest cut — real, but small. ◆ Rare cut — a small % on something that almost never drops, like a game console. Every deal shows the store, the source that listed the price, and when it was checked. Prices can change or sell out — check the store page before you pay.
+</div></footer>
+</body>
+</html>
