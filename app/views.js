@@ -1,144 +1,191 @@
-// HTML is built exclusively from local deal data. Escape dynamic values
-// before inserting them into text, attributes, or links.
+// Views for Bargain Beacon: turns deal objects into HTML strings.
+// The list page and the detail page share these renderers, and main.js
+// only wires up events and routing. No DOM is touched here — these
+// functions return strings, which keeps them easy to test.
+
 import { percentOff, saved, verdictOf } from "./verdict.js";
+import { sameProductAcrossStores } from "./filters.js";
 
-const escape = (s) =>
-  String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-const usd = (n) => {
-  const value = Number(n);
-  return `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+export function money(amount) {
+  return "$" + Number(amount).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`;
-};
+  });
+}
 
-const checkedLine = (iso) =>
-  new Date(iso).toLocaleString("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Hong_Kong",
-  }) + " HKT";
+// Escape the few deal fields that come from data.js before they land in
+// HTML, so a stray quote in a product name can never break the page.
+export function esc(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
-const rankedDeals = (all) =>
-  [...all].sort(
-    (a, b) =>
-      percentOff(b) - percentOff(a) ||
-      saved(b) - saved(a) ||
-      String(a.id).localeCompare(String(b.id))
-  );
+// The three deepest percentage cuts get the BEST VALUE ribbon.
+export function bestValueIds(deals) {
+  return [...deals]
+    .sort((a, b) => percentOff(b) - percentOff(a) || saved(b) - saved(a))
+    .slice(0, 3)
+    .map((d) => d.id);
+}
 
-const bestValueIds = (all) =>
-  new Set(rankedDeals(all).slice(0, 3).map((d) => d.id));
+export function dealCard(deal, ribbons) {
+  const pct = percentOff(deal);
+  const save = saved(deal);
+  const v = verdictOf(deal);
+  const ribbon = ribbons.has(deal.id)
+    ? '<span class="ribbon">Best value</span>'
+    : "";
+  const note = deal.note
+    ? `<p class="deal-note">${esc(deal.note)}</p>`
+    : "";
+  return `<li class="deal-card${ribbon ? " has-ribbon" : ""}">${ribbon}
+  <h3><a href="#/deal/${esc(deal.id)}">${esc(deal.title)}</a></h3>
+  <p class="deal-meta"><span class="deal-store">${esc(deal.store)}</span> · ${esc(deal.category)}</p>
+  <p class="deal-prices">
+    <span class="deal-now">${money(deal.price)}</span>
+    <span class="deal-was">${money(deal.was)}</span>
+    <span class="deal-off">${pct}% off</span>
+    <span class="deal-save">Save ${money(save)}</span>
+  </p>
+  <p class="deal-evidence">${esc(deal.evidence)}</p>
+  ${note}
+  <div class="deal-foot">
+    <span class="verdict verdict-${esc(deal.verdict)}" title="${esc(v.hint)}">${esc(v.mark)} ${esc(v.label)}</span>
+    <a class="deal-link" href="${esc(deal.url)}" target="_blank" rel="noopener">See it at ${esc(deal.store)} →</a>
+  </div>
+</li>`;
+}
 
-const sumSavingCents = (all) =>
-  all.reduce((total, d) => total + Math.round(saved(d) * 100), 0);
-
-export function heroSpotlight(all) {
-  const best = rankedDeals(all)[0];
-  const totals = new Map();
-
-  for (const d of all) {
-    totals.set(d.store, (totals.get(d.store) ?? 0) + Math.round(saved(d) * 100));
+export function renderList(shown, total) {
+  if (shown.length === 0) {
+    return `<div class="empty"><strong>No deals match those filters.</strong>
+    Try widening the discount, clearing the search, or picking another store.</div>`;
   }
+  const ribbons = new Set(bestValueIds(shown));
+  const cards = shown.map((d) => dealCard(d, ribbons)).join("\n");
+  return `<ul class="deal-grid">${cards}</ul>`;
+}
 
-  const storeTotals = [...totals.entries()].sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0])
-  );
-
-  return `<section class="spotlight" aria-labelledby="spotlight-title">
-  <div class="spotlight-main">
-    <div class="hero-copy">
-      <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Black Friday / Cyber Monday 2026</p>
-      <h2 id="spotlight-title">Big savings.<br><em>Zero guesswork.</em></h2>
-      <p class="hero-description">The prices are checked. The verdicts are honest. Find the deals worth your attention, all in one place.</p>
-      <p class="hero-total"><strong>${usd(sumSavingCents(all) / 100)}</strong><span>in combined savings<b>across ${all.length} checked deals</b></span></p>
-      <div class="countdown-panel">
-        <p class="countdown-label"><strong data-countdown-status>Cyber Monday ends in</strong>30 Nov 2026 · 23:59 UTC</p>
-        <div class="countdown" role="timer" aria-live="off" aria-label="Time until Cyber Monday ends">
-          <div class="time-unit"><strong data-countdown="days">00</strong><span>Days</span></div>
-          <div class="time-unit"><strong data-countdown="hours">00</strong><span>Hrs</span></div>
-          <div class="time-unit"><strong data-countdown="minutes">00</strong><span>Min</span></div>
-          <div class="time-unit"><strong data-countdown="seconds">00</strong><span>Sec</span></div>
-        </div>
+// Hero spotlight: the single biggest dollar saving in the sale, with a
+// live countdown to the end of Cyber Monday. Computed from the deals, so
+// it stays right even if the data changes.
+export function renderHero(deals, now) {
+  const best = [...deals].sort((a, b) => saved(b) - saved(a))[0];
+  if (!best) return "";
+  const pct = percentOff(best);
+  const total = deals.reduce((sum, d) => sum + saved(d), 0);
+  const left = countdownParts(now);
+  return `<section class="hero" aria-label="Best deal of the sale">
+  <div class="hero-card">
+    <div>
+      <p class="hero-eyebrow">Biggest saving in the sale</p>
+      <h2><a href="#/deal/${esc(best.id)}">${esc(best.title)}</a></h2>
+      <p class="hero-prices">
+        <span class="hero-now">${money(best.price)}</span>
+        <span class="hero-was">${money(best.was)}</span>
+        <span class="hero-off">${pct}% off · save ${money(saved(best))}</span>
+      </p>
+      <p class="hero-evidence">${esc(best.evidence)}</p>
+      <p class="hero-store">${esc(best.store)} · ${esc(best.source)}</p>
+      <p class="hero-total">All ${deals.length} checked deals together save <strong>${money(total)}</strong></p>
+    </div>
+    <div class="countdown" role="timer" aria-label="Time left in the sale">
+      <p class="countdown-label">Cyber Monday ends in</p>
+      <div class="countdown-digits">
+        <span class="countdown-unit"><b id="cd-days">${left.days}</b><span>days</span></span>
+        <span class="countdown-unit"><b id="cd-hours">${left.hours}</b><span>hrs</span></span>
+        <span class="countdown-unit"><b id="cd-mins">${left.mins}</b><span>min</span></span>
+        <span class="countdown-unit"><b id="cd-secs">${left.secs}</b><span>sec</span></span>
       </div>
     </div>
-    ${best ? `<article class="featured-deal" aria-labelledby="featured-title">
-      <div class="featured-header"><span class="featured-label">★ The biggest price cut</span><span class="store">${escape(best.store)}</span></div>
-      <h3 id="featured-title"><a href="#/deal/${encodeURIComponent(best.id)}">${escape(best.title)}</a></h3>
-      <div class="featured-pricing"><strong>${usd(best.price)}</strong><s>${usd(best.was)}</s><span class="off">${percentOff(best)}% off</span></div>
-      <p class="featured-saving">That's <strong>${usd(saved(best))} back in your pocket.</strong></p>
-      <a class="featured-link" href="#/deal/${encodeURIComponent(best.id)}">See the deal &amp; our verdict <span aria-hidden="true">→</span></a>
-    </article>` : ""}
   </div>
-  ${storeTotals.length ? `<div class="store-savings">
-    <p class="store-savings-heading">Combined savings by store · all ${all.length} deals</p>
-    <dl class="store-savings-list">${storeTotals.map(([store, cents]) =>
-      `<div class="store-saving"><dt>${escape(store)}</dt><dd>${usd(cents / 100)}</dd></div>`
-    ).join("")}</dl>
-  </div>` : ""}
 </section>`;
 }
 
-export function dealCard(d, options = {}) {
-  const v = verdictOf(d);
-  const pct = percentOff(d);
-  const bestValue = options.bestValue === true;
+// Cyber Monday 2026 ends 30 Nov 23:59:59 UTC. Returns zero-padded parts,
+// or all zeros once the sale is over.
+export const SALE_END = Date.UTC(2026, 10, 30, 23, 59, 59);
 
-  return `<article class="card verdict-${escape(d.verdict)}${bestValue ? " best-value" : ""}">
-  ${bestValue ? '<span class="value-ribbon">★ BEST VALUE</span>' : ""}
-  <div class="card-top"><span class="store">${escape(d.store)}</span><span class="cat">${escape(d.category)}</span></div>
-  <h3><a href="#/deal/${encodeURIComponent(d.id)}">${escape(d.title)}</a></h3>
-  <p class="price"><strong>${usd(d.price)}</strong> <s>${usd(d.was)}</s> <span class="off">${pct}% off</span></p>
-  <p class="save">You save <strong>${usd(saved(d))}</strong></p>
-  <p class="verdict"><span class="verdict-title"><span class="mark" aria-hidden="true">${escape(v.mark)}</span><strong>${escape(v.label)}</strong></span>${escape(d.evidence)}</p>
-  ${d.note ? `<p class="note">${escape(d.note)}</p>` : ""}
-  <p class="meta">Checked ${escape(checkedLine(d.checked))} · ${escape(d.source)}</p>
-  <p class="buy"><a href="${escape(d.url)}" rel="noopener" target="_blank">View at ${escape(d.store)} <span aria-hidden="true">↗</span></a></p>
-</article>`;
+export function countdownParts(now) {
+  const diff = Math.max(0, SALE_END - now.getTime());
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    days: Math.floor(diff / 86400000),
+    hours: pad(Math.floor(diff / 3600000) % 24),
+    mins: pad(Math.floor(diff / 60000) % 60),
+    secs: pad(Math.floor(diff / 1000) % 60),
+  };
 }
 
-export function dealRows(deals, all = deals) {
-  if (deals.length === 0) {
-    return '<p class="empty">No deal matches those filters. Clear the search or pick a smaller discount.</p>';
+// Per-store saving totals, biggest saver first.
+export function renderStoreTotals(deals) {
+  const byStore = new Map();
+  for (const d of deals) {
+    const row = byStore.get(d.store) ?? { total: 0, count: 0 };
+    row.total += saved(d);
+    row.count += 1;
+    byStore.set(d.store, row);
   }
-
-  const topIds = bestValueIds(all);
-  return `<div class="grid">${deals.map((d) =>
-    dealCard(d, { bestValue: topIds.has(d.id) })
-  ).join("")}</div>`;
+  const rows = [...byStore.entries()]
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(
+      ([store, row]) =>
+        `<li><span class="store-name">${esc(store)}</span>
+        <span class="store-save">${money(row.total)} saved</span>
+        <span class="store-count">${row.count} deal${row.count === 1 ? "" : "s"}</span></li>`
+    )
+    .join("\n");
+  return `<section class="store-totals" aria-label="Savings by store">
+  <h2>Where the savings are</h2>
+  <ul class="store-grid">${rows}</ul>
+</section>`;
 }
 
-export function dealPage(d, all) {
-  const v = verdictOf(d);
-  const pct = percentOff(d);
-  const others = all
-    .filter((x) => x.store !== d.store && x.category === d.category)
-    .slice(0, 3);
-  const topIds = bestValueIds(all);
-
-  return `<p><a class="back" href="#/">&larr; All deals</a></p>
-<article class="detail verdict-${escape(d.verdict)}">
-  <div class="card-top"><span class="store">${escape(d.store)}</span><span class="cat">${escape(d.category)}</span></div>
-  <h1>${escape(d.title)}</h1>
-  <p class="price big"><strong>${usd(d.price)}</strong> <s>${usd(d.was)}</s> <span class="off">${pct}% off</span></p>
-  <p class="save">You save <strong>${usd(saved(d))}</strong> off the usual price.</p>
-  <p class="verdict"><span class="verdict-title"><span class="mark" aria-hidden="true">${escape(v.mark)}</span><strong>${escape(v.label)}</strong></span>${escape(v.hint)}</p>
-  <p class="evidence"><strong>Why:</strong> ${escape(d.evidence)}</p>
-  ${d.note ? `<p class="note">${escape(d.note)}</p>` : ""}
-  <dl>
-    <dt>Store</dt><dd>${escape(d.store)}</dd>
-    <dt>Category</dt><dd>${escape(d.category)}</dd>
-    <dt>Price checked</dt><dd>${escape(checkedLine(d.checked))}</dd>
-    <dt>Read in</dt><dd>${escape(d.source)}</dd>
-  </dl>
-  <p class="buy"><a href="${escape(d.url)}" rel="noopener" target="_blank">View it at ${escape(d.store)} <span aria-hidden="true">↗</span></a></p>
-  ${others.length ? `<h2>More ${escape(d.category)} deals</h2><div class="grid">${others.map((other) =>
-    dealCard(other, { bestValue: topIds.has(other.id) })
-  ).join("")}</div>` : ""}
-</article>`;
-}
-
-export function missingPage() {
-  return `<h1>Deal not found</h1><p>There is no deal at this address. <a href="#/">See all deals</a>.</p>`;
+// One deal on its own page, with the evidence and the source, plus any
+// other listing of a similar product in the sale.
+export function renderDetail(deal, deals) {
+  const pct = percentOff(deal);
+  const v = verdictOf(deal);
+  const note = deal.note
+    ? `<p class="deal-note">${esc(deal.note)}</p>`
+    : "";
+  const others = sameProductAcrossStores(deals, deal.title).filter(
+    (d) => d.id !== deal.id
+  );
+  const related =
+    others.length === 0
+      ? ""
+      : `<div class="related"><h3>Similar in this sale</h3>
+  <ul class="deal-grid">${others
+    .map((d) => dealCard(d, new Set()))
+    .join("\n")}</ul></div>`;
+  return `<div class="detail">
+  <a class="back-link" href="#/">← All deals</a>
+  <article class="detail-card">
+    <h2>${esc(deal.title)}</h2>
+    <p class="deal-meta"><span class="deal-store">${esc(deal.store)}</span> · ${esc(deal.category)}</p>
+    <p class="deal-prices">
+      <span class="deal-now">${money(deal.price)}</span>
+      <span class="deal-was">${money(deal.was)}</span>
+      <span class="deal-off">${pct}% off</span>
+      <span class="deal-save">Save ${money(saved(deal))}</span>
+    </p>
+    <ul class="detail-rows">
+      <li><span class="row-label">Verdict</span><span class="row-value verdict verdict-${esc(deal.verdict)}">${esc(v.mark)} ${esc(v.label)}</span></li>
+      <li><span class="row-label">Why this verdict</span><span class="row-value">${esc(deal.evidence)}</span></li>
+      <li><span class="row-label">Source</span><span class="row-value">${esc(deal.source)}</span></li>
+      <li><span class="row-label">Checked</span><span class="row-value">28 Nov 2026, 07:30 HKT</span></li>
+    </ul>
+    <p class="deal-evidence">${esc(deal.evidence)}</p>
+    ${note}
+    <div class="detail-actions">
+      <a class="btn" href="${esc(deal.url)}" target="_blank" rel="noopener">See it at ${esc(deal.store)} →</a>
+      <a class="btn btn-ghost" href="#/">← Back to all deals</a>
+    </div>
+  </article>
+  ${related}
+</div>`;
 }
