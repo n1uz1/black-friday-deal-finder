@@ -1,166 +1,125 @@
-// Bargain Beacon: local data, live filters, and hash-based deal pages.
-// window.__shotReady signals that the current view is ready to capture.
+// Bargain Beacon — wiring only. Rendering lives in views.js, filtering
+// and sorting in filters.js, verdict maths in verdict.js. This file reads
+// the controls, keeps the current filter state, renders the list or a
+// detail page, and ticks the Cyber Monday countdown once a second.
+
 import { deals, CATEGORIES, STORES, CHECKED_LABEL } from "./data.js";
 import { applyFilters } from "./filters.js";
-import { percentOff, saved } from "./verdict.js";
-import { heroSpotlight, dealRows, dealPage, missingPage } from "./views.js";
+import { renderList, renderDetail, renderHero, renderStoreTotals, countdownParts, SALE_END } from "./views.js";
 
 const app = document.getElementById("app");
-const searchInput = document.getElementById("search");
-const categorySelect = document.getElementById("category");
-const storeSelect = document.getElementById("store");
-const discountSelect = document.getElementById("discount");
-const sortSelect = document.getElementById("sort");
 const countLine = document.getElementById("count");
-const controls = document.getElementById("controls");
+const searchBox = document.getElementById("search");
+const categoryBox = document.getElementById("category");
+const storeBox = document.getElementById("store");
+const discountBox = document.getElementById("discount");
+const sortBox = document.getElementById("sort");
 
-window.__shotReady = false;
-
-function fillSelect(select, values) {
-  for (const v of values) {
-    const opt = document.createElement("option");
-    opt.value = v;
-    opt.textContent = v;
-    select.appendChild(opt);
-  }
-}
-
-fillSelect(categorySelect, CATEGORIES);
-fillSelect(storeSelect, STORES);
-
-// Preserve query-string presets and the existing filter values.
-const params = new URLSearchParams(location.search);
-const preset = (el, key) => {
-  const v = params.get(key);
-  if (v !== null && [...el.options].some((o) => o.value === v)) {
-    el.value = v;
-  }
+const state = {
+  query: "",
+  category: "All",
+  store: "All",
+  minDiscount: 0,
+  sort: "discount",
 };
 
-searchInput.value = params.get("q") ?? "";
-preset(categorySelect, "category");
-preset(storeSelect, "store");
-preset(discountSelect, "discount");
-preset(sortSelect, "sort");
+// Total saving across all 30 deals, shown in the page title area.
+export function totalSaving(list) {
+  return list.reduce((sum, d) => sum + (d.was - d.price), 0);
+}
 
-// Correct the existing summary from the same data used by the cards.
-const summaryValues = [
-  String(deals.length),
-  String(new Set(deals.map((d) => d.store)).size),
-  `${deals.length ? Math.max(...deals.map(percentOff)) : 0}%`,
-  `$${(deals.length ? Math.max(...deals.map(saved)) : 0).toLocaleString("en-US", {
-    maximumFractionDigits: 2,
-  })}`,
-];
-
-document.querySelectorAll(".stats .stat strong").forEach((node, index) => {
-  if (index < summaryValues.length) node.textContent = summaryValues[index];
-});
-
-// Keep the overview above the filtering tools and outside the results
-// container so typing never rebuilds the hero or resets its timer.
-const heroHost = document.createElement("div");
-heroHost.id = "hero";
-heroHost.innerHTML = heroSpotlight(deals);
-controls.before(heroHost);
-
-const deadline = Date.UTC(2026, 10, 30, 23, 59, 0);
-const countdownNodes = {
-  days: heroHost.querySelector('[data-countdown="days"]'),
-  hours: heroHost.querySelector('[data-countdown="hours"]'),
-  minutes: heroHost.querySelector('[data-countdown="minutes"]'),
-  seconds: heroHost.querySelector('[data-countdown="seconds"]'),
-};
-const countdownStatus = heroHost.querySelector("[data-countdown-status]");
-const countdownTimer = heroHost.querySelector('[role="timer"]');
-
-function updateCountdown() {
-  const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-  const parts = {
-    days: Math.floor(remaining / 86400),
-    hours: Math.floor((remaining % 86400) / 3600),
-    minutes: Math.floor((remaining % 3600) / 60),
-    seconds: remaining % 60,
-  };
-
-  for (const [key, value] of Object.entries(parts)) {
-    const node = countdownNodes[key];
-    const text = String(value).padStart(2, "0");
-    if (node && node.textContent !== text) node.textContent = text;
-  }
-
-  const status = remaining > 0 ? "Cyber Monday ends in" : "Cyber Monday has ended";
-  if (countdownStatus && countdownStatus.textContent !== status) {
-    countdownStatus.textContent = status;
-  }
-  if (countdownTimer) {
-    countdownTimer.setAttribute(
-      "aria-label",
-      remaining > 0
-        ? `${parts.days} days, ${parts.hours} hours, ${parts.minutes} minutes, ${parts.seconds} seconds until Cyber Monday ends`
-        : "Cyber Monday 2026 has ended"
-    );
+function fillSelect(box, values) {
+  for (const value of values) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    box.appendChild(option);
   }
 }
 
-updateCountdown();
-window.setInterval(updateCountdown, 1000);
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) updateCountdown();
-});
-
-function currentFilters() {
-  return {
-    query: searchInput.value,
-    category: categorySelect.value,
-    store: storeSelect.value,
-    minDiscount: discountSelect.value,
-    sort: sortSelect.value,
-  };
+// The hero and the store totals sit above the deal list and are rendered
+// once from the full, unfiltered data — they describe the whole sale.
+function renderIntro() {
+  const main = document.querySelector("main");
+  const hero = document.createElement("div");
+  hero.innerHTML = renderHero(deals, new Date());
+  main.insertAdjacentElement("beforebegin", hero.firstElementChild);
+  const totals = document.createElement("div");
+  totals.innerHTML = renderStoreTotals(deals);
+  main.insertAdjacentElement("beforebegin", totals.firstElementChild);
 }
 
-function renderList() {
-  window.__shotReady = false;
-  const shown = applyFilters(deals, currentFilters());
-  countLine.textContent = `Showing ${shown.length} of ${deals.length} deals · prices checked ${CHECKED_LABEL}`;
-  app.innerHTML = dealRows(shown, deals);
-  window.__shotReady = true;
+function tickCountdown() {
+  const parts = countdownParts(new Date());
+  const set = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  set("cd-days", parts.days);
+  set("cd-hours", parts.hours);
+  set("cd-mins", parts.mins);
+  set("cd-secs", parts.secs);
 }
 
 function render() {
-  window.__shotReady = false;
-  const match = location.hash.match(/^#\/deal\/([^/?]+)/);
-  const isDetail = Boolean(match);
+  const hash = window.location.hash;
+  const match = hash.match(/^#\/deal\/([\w-]+)$/);
+  const controls = document.getElementById("controls");
+  const stats = document.querySelector(".stats");
+  const hero = document.querySelector(".hero");
+  const totals = document.querySelector(".store-totals");
 
-  controls.style.display = isDetail ? "none" : "";
-  heroHost.hidden = isDetail;
-
-  if (isDetail) {
-    let id;
-    try {
-      id = decodeURIComponent(match[1]);
-    } catch {
-      id = null;
+  if (match) {
+    const deal = deals.find((d) => d.id === match[1]);
+    if (deal) {
+      if (controls) controls.style.display = "none";
+      if (stats) stats.style.display = "none";
+      if (hero) hero.style.display = "none";
+      if (totals) totals.style.display = "none";
+      countLine.textContent = "";
+      app.innerHTML = renderDetail(deal, deals);
+      document.title = `${deal.title} — Bargain Beacon`;
+      window.__shotReady = true;
+      window.scrollTo(0, 0);
+      return;
     }
-    const found = deals.find((d) => d.id === id);
-    document.title = `${found ? found.title : "Not found"} | Bargain Beacon`;
-    countLine.textContent = "";
-    app.innerHTML = found ? dealPage(found, deals) : missingPage();
-  } else {
-    document.title = "Bargain Beacon — Black Friday Deal Finder";
-    updateCountdown();
-    renderList();
   }
 
-  window.scrollTo(0, 0);
+  // List view: controls and intro sections visible again.
+  if (controls) controls.style.display = "";
+  if (stats) stats.style.display = "";
+  if (hero) hero.style.display = "";
+  if (totals) totals.style.display = "";
+  const shown = applyFilters(deals, state);
+  app.innerHTML = renderList(shown, deals.length);
+  const line = document.getElementById("count");
+  if (line) line.textContent = `Showing ${shown.length} of ${deals.length} deals — checked ${CHECKED_LABEL}`;
+  document.title = "Bargain Beacon — Black Friday Deal Finder";
   window.__shotReady = true;
 }
 
-for (const el of [searchInput, categorySelect, storeSelect, discountSelect, sortSelect]) {
-  el.addEventListener("input", () => {
-    if (!location.hash.startsWith("#/deal/")) renderList();
-  });
+function readControls() {
+  state.query = searchBox.value;
+  state.category = categoryBox.value;
+  state.store = storeBox.value;
+  state.minDiscount = Number(discountBox.value);
+  state.sort = sortBox.value;
+  render();
 }
 
-window.addEventListener("hashchange", render);
+fillSelect(categoryBox, CATEGORIES);
+fillSelect(storeBox, STORES);
+renderIntro();
 render();
+
+searchBox.addEventListener("input", readControls);
+categoryBox.addEventListener("change", readControls);
+storeBox.addEventListener("change", readControls);
+discountBox.addEventListener("change", readControls);
+sortBox.addEventListener("change", readControls);
+window.addEventListener("hashchange", render);
+
+// Keep the countdown honest: refresh it every second until the sale ends.
+setInterval(() => {
+  if (Date.now() < SALE_END) tickCountdown();
+}, 1000);
