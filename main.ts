@@ -112,7 +112,7 @@ function buildDossier(deals, stores) {
   });
   return {
     name: "Bargain Beacon",
-    generated_at: new Date().toISOString(),
+    checked: "2026-11-28",
     deals: deals.length,
     total_saved_usd: totalSaved,
     biggest_saving: {
